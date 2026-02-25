@@ -1,5 +1,16 @@
 # HydraMPP
 
+## Version 0.0.6
+
+### v0.0.6 New Features
+
+- Added password option with encryption
+- Added register method tag for easier execution of parallel processes
+
+### v0.0.6 Bug Fixes
+
+- Fix MP get context error
+
 ## Version 0.0.5
 
 ### v0.0.5 New Features
