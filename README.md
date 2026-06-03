@@ -7,7 +7,7 @@
 ![Python](https://img.shields.io/badge/Python-3.6%2B-blue?logo=python&logoColor=white)
 ![PyPI](https://img.shields.io/pypi/v/hydraMPP?logo=pypi&logoColor=white)
 ![Conda](https://img.shields.io/conda/vn/conda-forge/hydrampp?logo=anaconda&logoColor=white)
-![License](https://img.shields.io/badge/license-CC_BY--NC_4.0-blue)
+![License](https://img.shields.io/badge/license-BSD--3--Clause-blue)
 ![Build](https://img.shields.io/github/actions/workflow/status/raw-lab/HydraMPP/python.yml?branch=main)
 ![Platform](https://img.shields.io/badge/platform-linux%20%7C%20macOS-success)
 ![Dependencies](https://img.shields.io/badge/deps-psutil%20only-purple)
@@ -82,13 +82,13 @@ Built for **simplicity**, **portability**, and **near-zero dependencies**, Hydra
 
 ```mermaid
 flowchart LR
-    A[Your Python Script] -->|@remote tasks| B[HydraMPP Driver]
-    B --> C[Shared Job Queue]
-    C --> D[Scheduler · main_loop]
-    D -->|local| E[Worker Processes]
-    D -->|TCP + pickle| F[Client Node 1]
-    D -->|TCP + pickle| G[Client Node N]
-    H[hydra-status.py] -. UDP .-> D
+    A["Your Python Script"] -->|"remote tasks"| B["HydraMPP Driver"]
+    B --> C["Shared Job Queue"]
+    C --> D["Scheduler (main_loop)"]
+    D -->|"local"| E["Worker Processes"]
+    D -->|"TCP + pickle"| F["Client Node 1"]
+    D -->|"TCP + pickle"| G["Client Node N"]
+    H["hydra-status.py"] -. "UDP" .-> D
 ```
 
 ---
