@@ -7,10 +7,11 @@
 ![Python](https://img.shields.io/badge/Python-3.6%2B-blue?logo=python&logoColor=white)
 ![PyPI](https://img.shields.io/pypi/v/hydraMPP?logo=pypi&logoColor=white)
 ![Conda](https://img.shields.io/conda/vn/conda-forge/hydrampp?logo=anaconda&logoColor=white)
-![License](https://img.shields.io/badge/license-BSD--3--Clause-blue)
+![License](https://img.shields.io/badge/license-CC_BY--NC_4.0-blue)
 ![Build](https://img.shields.io/github/actions/workflow/status/raw-lab/HydraMPP/python.yml?branch=main)
 ![Platform](https://img.shields.io/badge/platform-linux%20%7C%20macOS-success)
 ![Dependencies](https://img.shields.io/badge/deps-psutil%20only-purple)
+![Bioinformatics](https://img.shields.io/badge/domain-bioinformatics-green)
 
 ### ⚡ Ray-like API • 🧵 multiprocessing core • 🌐 Multi-node • 🧮 Native SLURM • 🪶 Featherweight
 
@@ -289,9 +290,9 @@ path/to/program.py --custom-args \
 
 # 📄 License
 
-**BSD 3-Clause License**
+**Creative Commons Attribution-NonCommercial (CC BY-NC 4.0)**
 
-See the [`LICENSE.txt`](LICENSE.txt) file for details.
+See the `LICENSE` file for details.
 
 ---
 
@@ -300,8 +301,8 @@ See the [`LICENSE.txt`](LICENSE.txt) file for details.
 If you use **HydraMPP** in published work, please cite:
 
 ```text
-White III RA, Figueroa III JL.
-HydraMPP: A lightweight library for distributed massive parallel processing in Python.
+Figueroa III JL, White III RA. 2026
+HydraMPP: A lightweight library for distributed massive parallel processing in Python - threading at scale. BioRxiv
 ```
 
 ---
