@@ -1,121 +1,269 @@
-# HydraMPP
+# 🐉 HydraMPP
 
-## A massive parallel processing library for distributed processing in Python
+### *Lightweight, many-headed parallel processing — from your laptop to the whole cluster.*
 
-HydraMPP is a library to make it easier to create scalable distributed parallel processing applications.  
-It will function seamlessly from a single computer to a computing cluster environment with multiple nodes.
+<div align="center">
 
-## Requirements
+![Python](https://img.shields.io/badge/Python-3.6%2B-blue?logo=python&logoColor=white)
+![PyPI](https://img.shields.io/pypi/v/hydraMPP?logo=pypi&logoColor=white)
+![Conda](https://img.shields.io/conda/vn/conda-forge/hydrampp?logo=anaconda&logoColor=white)
+![License](https://img.shields.io/badge/license-BSD--3--Clause-blue)
+![Build](https://img.shields.io/github/actions/workflow/status/raw-lab/HydraMPP/python.yml?branch=main)
+![Platform](https://img.shields.io/badge/platform-linux%20%7C%20macOS-success)
+![Dependencies](https://img.shields.io/badge/deps-psutil%20only-purple)
 
-HydraMPP is designed to be lightweight and requires little dependencies.  
+### ⚡ Ray-like API • 🧵 multiprocessing core • 🌐 Multi-node • 🧮 Native SLURM • 🪶 Featherweight
 
-Python >= 3.6
+</div>
 
-## Install
+---
 
-### pip
+# 🔬 What is HydraMPP?
 
-HydraMPP can be easily installed from PyPi through pip:
+**HydraMPP** (Hydra **M**assive **P**arallel **P**rocessing) is a high-performance Python library for **distributed parallel processing**. It scales the *same code* seamlessly from:
+
+* 💻 A single laptop
+* 🖥️ A multi-core workstation
+* 🌍 A multi-node HPC cluster
+
+Built for **simplicity**, **portability**, and **near-zero dependencies**, HydraMPP gives you a familiar `@remote` / `.remote()` programming model without dragging in a heavyweight runtime — `psutil` and the Python standard library are all it needs.
+
+---
+
+# ✨ Features
+
+<table>
+<tr>
+<td width="50%">
+
+## 🧵 Parallel Execution
+
+* Familiar `@hydraMPP.remote` decorator
+* Non-blocking `.remote()` task submission
+* Per-call `.options(num_cpus=N)`
+* Automatic CPU detection via `psutil`
+* CPU-aware queueing and dispatch
+* Pure-Python worker spawning
+
+</td>
+<td width="50%">
+
+## 🌐 Distributed Computing
+
+* Single machine → multi-node cluster
+* TCP socket transport with length framing
+* `pickle`-based object passing
+* Native SLURM auto-configuration
+* Live UDP status monitor
+* Three modes: local • host • client
+
+</td>
+</tr>
+</table>
+
+---
+
+# ⚡ Why HydraMPP?
+
+| Feature                                   | HydraMPP |
+| ----------------------------------------- | :------: |
+| 🪶 Featherweight (`psutil` + stdlib only) |    ✅     |
+| 🧬 Ray-style API (`@remote` / `.remote`)  |    ✅     |
+| 💻 Laptop → 🌍 cluster, same code         |    ✅     |
+| 🧮 Native SLURM auto-wiring               |    ✅     |
+| 📡 Built-in live status monitor           |    ✅     |
+| 📦 PyPI **and** conda-forge               |    ✅     |
+| 🔍 Small, readable, auditable codebase    |    ✅     |
+| 🐍 Pure Python, no native build step      |    ✅     |
+
+---
+
+# 🧱 Architecture
+
+```mermaid
+flowchart LR
+    A[Your Python Script] -->|@remote tasks| B[HydraMPP Driver]
+    B --> C[Shared Job Queue]
+    C --> D[Scheduler · main_loop]
+    D -->|local| E[Worker Processes]
+    D -->|TCP + pickle| F[Client Node 1]
+    D -->|TCP + pickle| G[Client Node N]
+    H[hydra-status.py] -. UDP .-> D
+```
+
+---
+
+# 🐉 Tech Stack
+
+| Component           | Technology              |
+| ------------------- | ----------------------- |
+| Language            | Python ≥ 3.6            |
+| Parallelism         | `multiprocessing`       |
+| Resource detection  | `psutil`                |
+| Networking          | TCP sockets (`struct` framing) |
+| Serialization       | `pickle`                |
+| Cluster integration | SLURM (`scontrol` / `srun`) |
+| Status monitor      | UDP datagram            |
+| CLI helper          | `argparse`              |
+
+---
+
+# 🚀 Installation
+
+## 1️⃣ From PyPI
 
 ```bash
 pip install hydraMPP
 ```
 
-If you don't have administrative permission and get an error, try the --user flag to install HydraMPP in your home folder.
+No admin rights? Install into your home folder:
 
 ```bash
 pip install --user hydraMPP
 ```
 
-### Anaconda
+---
 
-HydraMPP is available through the conda-forge channel on Anaconda.
+## 2️⃣ From conda-forge
 
 ```bash
-conda install -c conda-forge HydraMPP
+conda install -c conda-forge hydraMPP
 ```
 
-## Usage
+---
 
-### Step 1: Import the library
+## 3️⃣ From source
 
-The HydraMPP library can be imported in python using:
+```bash
+git clone https://github.com/raw-lab/HydraMPP
+cd HydraMPP
+pip install .
+```
+
+---
+
+# ⚡ Quick Start
 
 ```python
+import time
 import hydraMPP
+
+
+# 1️⃣ Tag any function you want to run in parallel
+@hydraMPP.remote
+def slow_square(x, seconds=1):
+    time.sleep(seconds)
+    return x * x
+
+
+def main():
+    # 2️⃣ Initialize (local mode, auto-detect CPUs)
+    hydraMPP.init()
+
+    # 3️⃣ Fire off jobs — submission is non-blocking, returns a job id
+    jobs = [slow_square.remote(i) for i in range(20)]
+
+    # 4️⃣ Request more resources for a heavier task
+    jobs.append(slow_square.options(num_cpus=4).remote(99))
+
+    # 5️⃣ Drain results as they finish
+    ready, pending = hydraMPP.wait(jobs)
+    while pending:
+        for job in ready:
+            result = hydraMPP.get(job)
+            print(f"{result[1]} -> {result[2]}")   # func name -> return value
+        ready, pending = hydraMPP.wait(pending)
+
+    hydraMPP.shutdown()
+
+
+if __name__ == "__main__":
+    main()
 ```
 
-### Step 2: Tag methods
+---
 
-Methods or functions that you would like to use with HydraMPP for parallel processing need to be tagged:
+# 🌐 Running Modes
+
+HydraMPP runs in **three modes**, selected by the `address` argument to `init()`:
+
+| Mode       | How to start                                             | Role                              |
+| ---------- | -------------------------------------------------------- | --------------------------------- |
+| 💻 local   | `hydraMPP.init()`                                        | Single machine, all CPUs local    |
+| 🖥️ host    | `hydraMPP.init(address="host", port=24515)`              | Coordinator that accepts clients  |
+| 🛰️ client  | `hydraMPP.init(address="10.0.0.5", port=24515)`          | Worker node that joins a host     |
 
 ```python
-@hydraMPP.remote
-def my_slow_function():
-    time.sleep(10)
-    return
+# Coordinator (host) — waits for clients to connect
+hydraMPP.init(address="host", port=24515, timeout=10)
+
+# Worker (client) — connects to the host and offers its CPUs
+hydraMPP.init(address="10.0.0.5", port=24515, num_cpus=36)
 ```
 
-### Step 3: Initialize the connection(s)
+---
 
-HydraMPP can run in 3 modes:
+# 📚 API Reference
 
-1. local
-2. host
-3. client
+| Function                                       | Description                                            |
+| ---------------------------------------------- | ------------------------------------------------------ |
+| `hydraMPP.init(address, num_cpus, ...)`        | Start HydraMPP in local / host / client mode           |
+| `@hydraMPP.remote`                             | Tag a function for parallel execution                  |
+| `func.remote(*args, **kwargs)`                 | Queue a tagged function; returns a **job id**          |
+| `func.options(num_cpus=N).remote(...)`         | Set per-call resource options                          |
+| `hydraMPP.wait(queue, timeout, max)`           | Split a job list into `(ready, pending)`               |
+| `hydraMPP.get(id)`                             | Retrieve a finished job's result record                |
+| `hydraMPP.put(name, obj)`                      | Place an object into the queue as a finished result    |
+| `hydraMPP.nodes()`                             | List the connected nodes                               |
+| `hydraMPP.shutdown()`                          | Tear down workers and the manager                      |
 
-### Step 4: Call your methods
+### 📋 `get()` result record
 
-Once HydraMPP has been initialized, just call the method you would like with the .remote tag and the library will queue and dispatch when enough CPUs are available either locally or on another node in your setup.
+`hydraMPP.get(id)` returns a record describing the job. Fields are accessible by index:
 
-### Step 5: Get return values
+| Index | Field        | Meaning                                  |
+| :---: | ------------ | ---------------------------------------- |
+|   0   | `finished`   | `bool` — whether the job has completed   |
+|   1   | `func_name`  | name of the executed function            |
+|   2   | `ret`        | the function's return value              |
+|   3   | `num_cpus`   | number of CPUs the job used              |
+|   4   | `runtime`    | wall-clock run time, in seconds          |
+|   5   | `hostname`   | node the job ran on                      |
 
-Use ```hydraMPP.wait``` to check the status of running jobs.  
-It will return two lists. The first is a list of job IDs for the jobs that have finished and the second a list of jobs in queue or still running.  
-  
-Once jobs have finished running, use ```hydraMPP.get``` to get the return value and some stats on the job.  
-The return value of ```hydraMPP.get``` is a list with the following values:  
-  
-1. Boolean value stating if the job has finished
-2. The method name
-3. The return value
-4. Number of CPUs used for the job
-5. Time to run the job, in seconds
-6. The hostname of the node that the job ran on
+---
 
-## Status monitor
+# 📡 Status Monitor
 
-A script is included to monitor the status of HydraMPP while it is running.
+A helper script is included to inspect a running HydraMPP cluster over UDP.
 
 ```bash
 usage: hydra-status.py [-h] [address] [port]
 
 positional arguments:
-  address     Address of the HydraMPP server to get status from [127.0.0.1]
+  address     Address of the HydraMPP server [127.0.0.1]
   port        Port to connect to [24515]
 
 options:
   -h, --help  show this help message and exit
 ```
 
-This will query the status of HydraMPP and display some information on connected clients, available CPUs, and jobs in queue.  
-It will immediately quit after displaying the status, for continuous monitoring use a tool like ```watch``` for this purpose.
+It prints connected clients, available CPUs, and queued jobs, then exits. For continuous monitoring, wrap it with `watch`:
 
 ```bash
 watch -n1 hydra-status.py localhost
 ```
 
-## SLURM
+---
 
-HydraMPP has a built in function to utilize a SLURM environment.  
-  
-All you need to do is add the flag ```--hydraMPP-slurm $SLURM_JOB_NODELIST``` when executing your python program and Hydra will take care of configuring the host/clients.  
-  
-make sure to call ```HydraMPP.init()``` once all required methods have been tagged with ```@HydraMPP.remote```  
-  
-The ```hydraMPP-cpus``` can be used to set the number of CPUs for each node to use. If set to '0' or omitted then HydraMPP will try to guess the number of CPUs available on each node.
+# 🧮 SLURM Integration
+
+HydraMPP can auto-configure host and client nodes inside a SLURM allocation. Just add `--hydraMPP-slurm $SLURM_JOB_NODELIST` to your program's invocation and HydraMPP wires up the cluster for you.
+
+> 💡 Call `hydraMPP.init()` **after** all functions have been tagged with `@hydraMPP.remote`.
+> Use `--hydraMPP-cpus` to set CPUs per node; `0` or omitted lets HydraMPP guess.
 
 ```bash
+#!/bin/bash
 #SBATCH --job-name=My_Slurm_Job
 #SBATCH --nodes=3
 #SBATCH --tasks-per-node=1
@@ -130,17 +278,65 @@ echo "Submit Dir  : $SLURM_SUBMIT_DIR"
 echo "Job ID/Name : $SLURM_JOBID / $SLURM_JOB_NAME"
 echo "Node List   : $SLURM_JOB_NODELIST"
 echo "Num Tasks   : $SLURM_NTASKS total [$SLURM_NNODES nodes @ $SLURM_CPUS_ON_NODE CPUs/node]"
-echo "======================================================"
-echo ""
+echo "====================================================="
 
-path/to/program.py --custom-args --hydraMPP_slurm $SLURM_JOB_NODELIST --hydraMPP-cpus $SLURM_CPUS_ON_NODE
-
+path/to/program.py --custom-args \
+    --hydraMPP-slurm $SLURM_JOB_NODELIST \
+    --hydraMPP-cpus  $SLURM_CPUS_ON_NODE
 ```
 
-## CONTACT
+---
 
-The informatics point-of-contact for this project is [Dr. Richard Allen White III](https://github.com/raw-lab).  
-If you have any questions or feedback, please feel free to get in touch by email.  
-[Dr. Richard Allen White III](mailto:rwhit101@uncc.edu)  
-[Jose Luis Figueroa III](mailto:jlfiguer@uncc.edu)  
-Or [open an issue](https://github.com/raw-lab/hydrampp/issues).  
+# 📄 License
+
+**BSD 3-Clause License**
+
+See the [`LICENSE.txt`](LICENSE.txt) file for details.
+
+---
+
+# 📖 Citation
+
+If you use **HydraMPP** in published work, please cite:
+
+```text
+White III RA, Figueroa III JL.
+HydraMPP: A lightweight library for distributed massive parallel processing in Python.
+```
+
+---
+
+# 🤝 Contributing
+
+We welcome:
+
+* 🧵 Scheduling and dispatch improvements
+* 🌐 Networking and fault-tolerance enhancements
+* 🔐 Authentication / transport security
+* 📡 Status-monitor features
+* 🧪 Tests and benchmarks
+
+Pull requests and issues are encouraged.
+
+---
+
+# 📞 Support
+
+* 🐛 **Issues:** [HydraMPP Issues](https://github.com/raw-lab/HydraMPP/issues)
+* 📧 **Contact:**
+  * [Dr. Richard Allen White III](mailto:rwhit101@uncc.edu)
+  * [Jose Luis Figueroa III](mailto:jlfiguer@uncc.edu)
+
+  If you have any questions or feedback, please feel free to get in touch by email. </br>
+
+---
+
+<div align="center">
+
+# 🐉 HydraMPP
+
+### *Lightweight. Distributed. Parallel.*
+
+Built with ❤️ in Python.
+
+</div>
