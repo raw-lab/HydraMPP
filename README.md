@@ -7,7 +7,7 @@
 ![Python](https://img.shields.io/badge/Python-3.6%2B-blue?logo=python&logoColor=white)
 ![PyPI](https://img.shields.io/pypi/v/hydraMPP?logo=pypi&logoColor=white)
 ![Conda](https://img.shields.io/conda/vn/conda-forge/hydrampp?logo=anaconda&logoColor=white)
-![License](https://img.shields.io/badge/license-BSD--3--Clause-blue)
+![License](https://img.shields.io/badge/license-CC_BY--NC_4.0-blue)
 ![Build](https://img.shields.io/github/actions/workflow/status/raw-lab/HydraMPP/python.yml?branch=main)
 ![Platform](https://img.shields.io/badge/platform-linux%20%7C%20macOS-success)
 ![Dependencies](https://img.shields.io/badge/deps-psutil%20only-purple)
