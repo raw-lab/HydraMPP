@@ -4,12 +4,16 @@
 
 ### v0.0.6 New Features
 
-- Added password option with encryption
-- Added register method tag for easier execution of parallel processes
+- Allows for connections from clients continuously
+- Added automated SLURM environment detection with --hydraMPP-slurm-auto flag
+- Added new process method selection (spawn vs fork)
+- Improved error detection in remote processes
 
 ### v0.0.6 Bug Fixes
 
 - Fix MP get context error
+- Improved temp log directory creation using tempfile
+- Fixed --hydraMPP-port options
 
 ## Version 0.0.5
 

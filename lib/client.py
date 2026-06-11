@@ -16,6 +16,14 @@ def client_init(address, port, num_cpus):
 	try:
 		printlog("CLIENT INFO: Securing connection")
 		sock.send(f"cpus:{num_cpus},hostname:{socket.gethostname()}".encode("utf-8"))
+		msg = recv_msg(sock)
+		if msg:
+			if msg.decode().split(":")[0] == "OK":
+				msg,tmp_hydra = msg.decode().split(":")
+				return sock,tmp_hydra
+		else:
+			printlog("CLIENT ERROR: no response from host")
+			return False
 	except Exception as e:
 		printlog("CLIENT ERROR:", e)
 		return False

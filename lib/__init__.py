@@ -9,6 +9,9 @@ faster processing.
 Currently this module is compatible as a basic stand in for Ray.
 Not all features are fully implemented yet.
 
+Possible SSH incorporation for security:
+Paramiko library
+
 Data Structure formats:
 
 NODES: list
@@ -53,6 +56,7 @@ import time
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 
 from .log import *
 from .net import *
@@ -64,10 +68,24 @@ from .client import *
 #NODES = None
 #QUEUE = None
 
-TMP_HYDRA = time.localtime()
-TMP_HYDRA = Path("tmp-hydra", f"{TMP_HYDRA[0]}-{TMP_HYDRA[1]:02}-{TMP_HYDRA[2]:02}_{TMP_HYDRA[3]:02}.{TMP_HYDRA[4]:02}")
 
-QUEUE_LOCK = mp.Lock()
+def mk_tmphydra ():
+	tmp_hydra = time.localtime()
+	tmp = time.localtime()
+	base = Path("tmp-hydra", f"{tmp[0]}-{tmp[1]:02}-{tmp[2]:02}")
+	base.mkdir(parents=True, exist_ok=True)
+	prefix = f"{tmp[3]:02}.{tmp[4]:02}-"
+	del tmp
+	tmp_hydra = Path(tempfile.mkdtemp(dir=str(base), prefix=str(prefix)))
+	return tmp_hydra
+
+if not sys.argv.count("--hydraMPP-client"):
+	TMP_HYDRA = mk_tmphydra()
+else:
+	TMP_HYDRA = None
+
+
+QUEUE_LOCK = None
 
 SLURM_CLIENTS = list()
 RUNNING = False
@@ -84,9 +102,9 @@ def worker(func_name, id, NODES, QUEUE, queue_lock, args, kwargs):
 	try:
 		ret = WORKERS[func_name](*args, **kwargs)
 	except Exception as e:
-		printlog("ERROR PROCESS:", id, func_name, file=sys.stderr)
-		printlog("ERROR PROCESS:", "Check log files at:", TMP_HYDRA, file=sys.stderr)
-		#printlog("ERROR PROCESS:", id, func_name)
+		printlog("ERROR PROCESS:", id, func_name)
+		printlog("ERROR PROCESS:", "Check log files at:", TMP_HYDRA)
+		printlog("ERROR PROCESS:", id, func_name, TMP_HYDRA=TMP_HYDRA)
 		printerr(e, TMP_HYDRA)
 	finally:
 		with queue_lock:
@@ -107,15 +125,65 @@ def main_loop(NODES, QUEUE, queue_lock, address="", port=24515):
 		sock_status = socket.socket(family=socket.AF_INET, type=socket.SOCK_DGRAM)
 		sock_status.bind((address, port))	
 		sock_status.setblocking(False)
-		printlog("Status server listening on port:", port)
+		printlog("Status server listening on port:", port, TMP_HYDRA=TMP_HYDRA)
 	except:
-		printlog("WARNING: Unable to open status listening socket, status server unavailable. Port:", port)
+		printlog("WARNING: Unable to open status listening socket, status server unavailable. Port:", port, TMP_HYDRA=TMP_HYDRA)
 		sock_status = False
 	max_sent = 0
 	curr_id = 0
 
+	re_add = re.compile(r'\((\d+)\)$')
+
+	printlog(f"HOST INFO: Started succesfully, accepting clients", TMP_HYDRA=TMP_HYDRA)
+	if NODES[0]['socket']:
+		accepting = True
+		print("listener timeout:", NODES[0]['socket'].gettimeout())
+	else:
+		accepting = False
+	hostnames = set()
+	hostnames.add(socket.gethostname())
+	start = time.time()
 	while RUNNING:
 		time.sleep(0.01)
+		## Listen for connections
+		#printlog(f"HOST INFO: waiting {timeout} seconds for clients", TMP_HYDRA=TMP_HYDRA)
+		if accepting:
+			try:
+				(sock_accept, (addr, port)) = NODES[0]['socket'].accept()
+				sock_accept.settimeout(0)
+				printlog("HOST Accepted connection from:", addr, TMP_HYDRA=TMP_HYDRA)
+				msg = sock_accept.recv(1024).decode("utf-8")
+				match = re.search(r'cpus:(\d+),hostname:(.+)', msg)
+				if match:
+					cpus = int(match.group(1))
+					hostname = match.group(2)
+				else:
+					printlog("HOST ERROR: bad handshake from client", TMP_HYDRA=TMP_HYDRA)
+					break
+				send_msg(sock_accept, f"OK:{TMP_HYDRA}".encode("utf-8"))
+				d = 1
+				while hostname in hostnames:
+					match = re_add.search(hostname)
+					if match:
+						d = int(match.group(1)) + 1
+						hostname = re_add.sub(f"({d})", hostname)
+					else:
+						hostname += "(1)"
+				hostnames.add(hostname)
+				NODES += [MANAGER.dict(
+					hostname = hostname,
+					address = addr,
+					socket = sock_accept,
+					cpus = cpus,
+					num_cpus = cpus
+				)]
+			except (socket.timeout, BlockingIOError):
+				pass
+			except Exception as e:
+				accepting = False
+				printerr("HOST ERROR: Socket error", TMP_HYDRA=TMP_HYDRA)
+				printerr(e, TMP_HYDRA=TMP_HYDRA)
+
 		## Check for finished jobs from clients
 		for i in range(1, len(NODES)):
 			try: msg = recv_msg(NODES[i]['socket'])
@@ -128,9 +196,9 @@ def main_loop(NODES, QUEUE, queue_lock, address="", port=24515):
 						QUEUE[id][2], QUEUE[id][4] = [ret, duration]
 						QUEUE[id][0] = True
 			except Exception as e:
-				printlog("ERROR: bad message from:", NODES[i]['hostname'])
+				printlog("ERROR: bad message from:", NODES[i]['hostname'], TMP_HYDRA=TMP_HYDRA)
 				print(e)
-		### Queue pending jobs
+		## Queue pending jobs
 		for id in QUEUE.keys():
 			#skip jobs with hostname assigned
 			try: #get() can remove an id partway through this loop, we don't care about that one here
@@ -183,9 +251,9 @@ def main_loop(NODES, QUEUE, queue_lock, address="", port=24515):
 					sock_status.sendto(data, addr)
 		except socket.error: pass
 		except Exception as e:
-			printlog("RECV ERROR:")
-			printlog(e)
-	printlog("SERVER STOPPED LISTENING", max_sent)
+			printlog("RECV ERROR:", TMP_HYDRA=TMP_HYDRA)
+			printlog(e, TMP_HYDRA=TMP_HYDRA)
+	printlog("SERVER STOPPED LISTENING", max_sent, TMP_HYDRA=TMP_HYDRA)
 	RUNNING = False
 	if sock_status:
 		sock_status.close()
@@ -198,8 +266,8 @@ def worker_listen(func_name, id, sock, args, kwargs):
 	try:
 		ret = WORKERS[func_name](*args, **kwargs)
 	except Exception as e:
-		printlog("CLIENT ERROR REMOTE:", id, func_name)
-		printlog(e)
+		printlog("CLIENT ERROR REMOTE:", id, func_name, TMP_HYDRA=TMP_HYDRA)
+		printlog(e, TMP_HYDRA=TMP_HYDRA)
 	finally:
 		packet = {id:[func_name, ret, time.time()-start]}
 		send_msg(sock, pickle.dumps(packet))
@@ -264,7 +332,7 @@ class Worker:
 		return id
 
 ## METHODS ##
-def init(address="local", num_cpus=None, timeout=10, port=24515, log_to_driver=False):
+def init(address="local", num_cpus=None, timeout=10, port=24515, mp_method="fork", log_to_driver=False):
 	def is_ip(a,p):
 		return True #TODO: Actually check for valid ip address format
 	global P
@@ -274,46 +342,52 @@ def init(address="local", num_cpus=None, timeout=10, port=24515, log_to_driver=F
 	global RUNNING
 	global CURR_ID
 	global SLURM
-	if SLURM == "Host":
-		printlog("Host started through --hydraMPP options")
-		address = "host"
-	elif SLURM:
-		printlog("Client started through --hydraMPP options")
-		address, port, num_cpus = SLURM
+	global QUEUE_LOCK
+	global TMP_HYDRA
+
+	if SLURM:
+		if SLURM[0] == "Host":
+			port, num_cpus, mp_method = SLURM[1:]
+			printlog("Host started through --hydraMPP options", TMP_HYDRA=TMP_HYDRA)
+			address = "host"
+		else:
+			address, port, num_cpus, TMP_HYDRA = SLURM
+			printlog("Client started through --hydraMPP options", TMP_HYDRA=TMP_HYDRA)
 	if RUNNING:
-		printlog("WARNING: HydraMPP Already running, skipping re-init. Shutdown first, and try again")
+		printlog("WARNING: HydraMPP Already running, skipping re-init. Shutdown first, and try again", TMP_HYDRA=TMP_HYDRA)
 		return True
 	RUNNING = True
 
-	mp.freeze_support()
 	try:
-		mp.set_start_method("spawn")
+		mp.set_start_method(mp_method)
+		print("SET, START METHOD:", mp_method)
 	except:
-		#mp.get_context("fork")
-		pass
+		start_method = mp.get_start_method(allow_none=True)
+		print("FAILED, START METHOD:", start_method)
+
 
 	MANAGER = mp.Manager()
+	QUEUE_LOCK = mp.Lock()
 	NODES = MANAGER.list()
 	QUEUE = MANAGER.dict()
 	CURR_ID = MANAGER.Value("i", 0)
 
-	hostnames = set()
 	if not num_cpus:
 		num_cpus = psutil.cpu_count()
-	hostnames.add(socket.gethostname())
 	NODES += [MANAGER.dict(
 		hostname = socket.gethostname(),
 		num_cpus = num_cpus,
 		cpus = num_cpus,
 		temp = TMP_HYDRA,
 		ObjectStoreSocketName = Path(TMP_HYDRA, "objects"))]
-	printlog("Starting HydraMPP (Massive Parallel Processing)", f"v{__version__}")
+	printlog("Starting HydraMPP (Massive Parallel Processing)", f"v{__version__}", TMP_HYDRA=TMP_HYDRA)
 
 	# Network connection
-	printlog("Connecting to:", address)
+	printlog("Connecting to:", f"{address}:{port}", TMP_HYDRA=TMP_HYDRA)
 	if address == "local":
 		NODES[0]['address'] = "local"
 		NODES[0]['ObjectStoreSocketName'].mkdir(parents=True, exist_ok=True)
+		NODES[0]['socket'] = None
 		#NODES[0]['socket'] = Path("tmp-hydra", 'socket.txt').open('w')
 	elif address == "host":
 		NODES[0]['address'] = "host"
@@ -323,51 +397,17 @@ def init(address="local", num_cpus=None, timeout=10, port=24515, log_to_driver=F
 		h_socket.bind(("", port))
 		h_socket.listen(5)
 		NODES[0]['socket'] = h_socket
-		start = time.time()
-		printlog(f"HOST INFO: waiting {timeout} seconds for clients")
-		while time.time() < start+timeout:
-			try:
-				(sock, (addr, port)) = h_socket.accept()
-				sock.settimeout(0)
-				printlog("HOST Accepted connection from:", addr)
-				msg = sock.recv(1024).decode("utf-8")
-				match = re.search(r'cpus:(\d+),hostname:(.+)', msg)
-				if match:
-					cpus = int(match.group(1))
-					hostname = match.group(2)
-				else:
-					printlog("HOST ERROR: bad handshake from client")
-					break
-				re_add = re.compile(r'\((\d+)\)$')
-				while hostname in hostnames:
-					match = re_add.search(hostname)
-					if match:
-						d = int(match.group(1)) + 1
-						hostname = re_add.sub(f"({d})", hostname)
-					else:
-						hostname += "(1)"
-				hostnames.add(hostname)
-				NODES += [MANAGER.dict(
-					hostname = hostname,
-					address = addr,
-					socket = sock,
-					cpus = cpus,
-					num_cpus = cpus
-				)]
-			except socket.timeout:
-				pass
-			except Exception as e:
-				printlog("HOST ERROR: Socket error")
-				printlog(e)
 	elif is_ip(address, port):
-		sock = client_init(address, port, num_cpus)
-		if sock:
+		#Client mode
+		ret = client_init(address, port, num_cpus)
+		if ret:
+			sock,TMP_HYDRA = ret
 			client_listen(sock)
 		else:
-			printlog("CLIENT: FAILED TO CONNECT")
+			printlog("CLIENT: FAILED TO CONNECT", TMP_HYDRA=TMP_HYDRA)
 		sys.exit(0)
 	else:
-		printlog("ERROR: address needs to be one of 'local', 'host', or an ip-address of a host to connect to.")
+		printlog("ERROR: address needs to be one of 'local', 'host', or an ip-address of a host to connect to.", TMP_HYDRA=TMP_HYDRA)
 		return False
 
 	atexit.register(shutdown, MANAGER, NODES, QUEUE)
@@ -377,11 +417,14 @@ def init(address="local", num_cpus=None, timeout=10, port=24515, log_to_driver=F
 	time.sleep(0.1)
 	return True
 
+def host_listen(sock:socket.socket, time):
+	return
+
 def client_listen(sock:socket.socket):
 	QUEUE = dict()
 
 	# Listening Loop
-	while is_connected(sock):
+	while is_connected(sock, TMP_HYDRA=TMP_HYDRA):
 		msg = recv_msg(sock)
 		if msg:
 			(id,(func_name, args, kwargs, num_cpus)), = pickle.loads(msg).items()
@@ -391,8 +434,8 @@ def client_listen(sock:socket.socket):
 
 	sock.close()
 
-	printlog("INFO: Host disconnected")
-	printlog("INFO: Terminating program")
+	printlog("INFO: Host disconnected", TMP_HYDRA=TMP_HYDRA)
+	printlog("INFO: Terminating program", TMP_HYDRA=TMP_HYDRA)
 	return
 
 def nodes():
@@ -498,7 +541,7 @@ def shutdown(MANAGER, NODES, QUEUE):
 	if not RUNNING:
 		return
 	RUNNING = False
-	printlog("HydraMPP: Shutdown")
+	printlog("HydraMPP: Shutdown", TMP_HYDRA=TMP_HYDRA)
 	for node in NODES:
 		if 'socket' in node:
 			try:
@@ -531,39 +574,54 @@ def slurm():
 		HydraMPP optional arguments.
 		Helps configure HydraMPP for SLURM use automatically.""")
 	s_parser = parser.add_mutually_exclusive_group()
+	s_parser.add_argument('--hydraMPP-slurm-auto', action='store_true', help=argparse.SUPPRESS)
 	s_parser.add_argument('--hydraMPP-slurm', type=str, help=argparse.SUPPRESS)
 	s_parser.add_argument('--hydraMPP-client', type=str, help=argparse.SUPPRESS)
+	parser.add_argument('--hydraMPP-method', type=str, default="spawn", help=argparse.SUPPRESS)
 	parser.add_argument('--hydraMPP-cpus', type=int, default=0, help=argparse.SUPPRESS)
 	parser.add_argument('--hydraMPP-port', type=int, default=24515, help=argparse.SUPPRESS)
+	parser.add_argument('--hydraMPP-temp', type=str, default="", help=argparse.SUPPRESS)
 	args,argv = parser.parse_known_args()
 
 	# clear hydra flags from sys.argv
 	sys.argv = [sys.argv[0]] + argv
 
+	if args.hydraMPP_slurm_auto:
+		print("HYDRA SLURM AUTO")
+		args.hydraMPP_slurm = os.environ['SLURM_JOB_NODELIST']
+		if args.hydraMPP_cpus is None:
+			args.hydraMPP_cpus = int(os.environ['SLURM_JOB_CPUS_PER_NODE'])
+
 	if args.hydraMPP_slurm:
-		printlog("hydraMPP_slurm:", socket.gethostname())
+		printlog("hydraMPP_slurm:", socket.gethostname(), TMP_HYDRA=TMP_HYDRA)
 		cmd = ["scontrol", "show", "hostnames", args.hydraMPP_slurm]
 		node_list = subprocess.run(cmd, stdout=subprocess.PIPE, text=True).stdout.split()
-		printlog("Node list:", node_list)
+		printlog("Node list:", node_list, TMP_HYDRA=TMP_HYDRA)
 		
 		cmd = ["srun", "--nodes=1", "--ntasks=1", "-w", node_list[0], "hostname", "--ip-address"]
 		head_ip = subprocess.run(cmd, stdout=subprocess.PIPE, text=True).stdout.strip()
-		printlog("HOST IP:", head_ip)
+		printlog("HOST IP:", head_ip, TMP_HYDRA=TMP_HYDRA)
 
+		TMP_HYDRA.mkdir(parents=True, exist_ok=True)
+		# Start clients
 		for i in range(1, len(node_list)):
-			cmd = ["srun", "--nodes=1", "--ntasks=1", "-w", node_list[i]] + sys.argv + ["--hydraMPP-client", head_ip]
-			TMP_HYDRA.mkdir(parents=True, exist_ok=True)
+			client_args = [
+				"--hydraMPP-client", head_ip,
+				"--hydraMPP-cpus", str(args.hydraMPP_cpus),
+				"--hydraMPP-port", str(args.hydraMPP_port),
+				"--hydraMPP-temp", str(TMP_HYDRA)]
+			cmd = ["srun", "--nodes=1", "--ntasks=1", "-w", node_list[i]] + sys.argv + client_args
 			SLURM_CLIENTS += [subprocess.Popen(cmd,
 									  stdout=open(f"{TMP_HYDRA}/{node_list[i]}.stdout", 'w'),
 									  stderr=open(f"{TMP_HYDRA}/{node_list[i]}.stderr", 'w')
 									  )]
 
-		printlog(f"Setting node {node_list[0]} to host")
-		SLURM = "Host"
+		printlog(f"Setting node {node_list[0]} to host", TMP_HYDRA=TMP_HYDRA)
+		SLURM = "Host", args.hydraMPP_port, args.hydraMPP_cpus, args.hydraMPP_method
 	elif args.hydraMPP_client:
 		printlog("Starting client node:", socket.gethostname())
 		time.sleep(1)
-		SLURM = args.hydraMPP_client, args.hydraMPP_port, args.hydraMPP_cpus
+		SLURM = args.hydraMPP_client, args.hydraMPP_port, args.hydraMPP_cpus, args.hydraMPP_temp
 		#init(address=args.hydraMPP_client)
 	return
 
@@ -571,7 +629,7 @@ if re.search(r'--hydraMPP-', ''.join(sys.argv)):
 	slurm()
 
 if __name__ == "__main__":
-	printlog("LOADING HYDRA")
+	printlog("LOADING HYDRA", TMP_HYDRA=TMP_HYDRA)
 	mp.freeze_support()
 	mp.set_start_method("spawn")
 	#global MANAGER

@@ -5,7 +5,7 @@ import struct
 from .log import *
 
 
-def is_connected(sock):
+def is_connected(sock, TMP_HYDRA):
 	try:
 		# this will try to read bytes without blocking and also without removing them from buffer (peek only)
 		data = sock.recv(16, socket.MSG_DONTWAIT | socket.MSG_PEEK)
@@ -16,7 +16,7 @@ def is_connected(sock):
 	except ConnectionResetError:
 		return False  # socket was closed for some other reason
 	except Exception as e:
-		printlog("NET WARNING: unexpected exception when checking if a socket is closed")
+		printlog("NET WARNING: unexpected exception when checking if a socket is closed", TMP_HYDRA=TMP_HYDRA)
 		return True
 	return True
 

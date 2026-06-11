@@ -14,13 +14,13 @@ def get_time():
 
 
 def printlog(*args, **kwargs):
-	TMP_HYDRA = kwargs["TMP_HYDRA"]
+	if "TMP_HYDRA" in kwargs:
+		kwargs["file"] = (Path(kwargs.pop("TMP_HYDRA"))/"stdout.log").open("a")
+	#print(f"HYDRA {get_time()} [{socket.gethostname()}]:\t", *args, **kwargs)
 	if "file" in kwargs:
 		print(f"HYDRA {get_time()} [{socket.gethostname()}]:\t", *args, **kwargs)
-	elif TMP_HYDRA.exists():
-		print(f"HYDRA {get_time()} [{socket.gethostname()}]:\t", *args, **kwargs, file=open(TMP_HYDRA/"stdout.log", "a"))
 	else:
-		print(f"HYDRA {get_time()} [{socket.gethostname()}]:\t", *args, **kwargs, file=sys.stderr)
+		print(f"HYDRA {get_time()} [{socket.gethostname()}]:\t", *args, **kwargs, file=sys.stdout)
 	return
 
 
