@@ -27,4 +27,5 @@ def client_init(address, port, num_cpus):
 	except Exception as e:
 		printlog("CLIENT ERROR:", e)
 		return False
-	return sock
+
+	return sock,None
