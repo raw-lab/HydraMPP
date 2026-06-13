@@ -70,7 +70,6 @@ from .client import *
 
 
 def mk_tmphydra ():
-	tmp_hydra = time.localtime()
 	tmp = time.localtime()
 	base = Path("tmp-hydra", f"{tmp[0]}-{tmp[1]:02}-{tmp[2]:02}")
 	base.mkdir(parents=True, exist_ok=True)
@@ -79,24 +78,20 @@ def mk_tmphydra ():
 	tmp_hydra = Path(tempfile.mkdtemp(dir=str(base), prefix=str(prefix)))
 	return tmp_hydra
 
-if not sys.argv.count("--hydraMPP-client"):
-	TMP_HYDRA = mk_tmphydra()
-else:
-	TMP_HYDRA = None
 
 
-QUEUE_LOCK = None
+#QUEUE_LOCK = None
 
 SLURM_CLIENTS = list()
 RUNNING = False
 SLURM = False
-P = None
-CURR_ID = None
+#P = None
+#CURR_ID = None
 WORKERS = dict()
 
 
 ## REMOTE PROCS ###
-def worker(func_name, id, NODES, QUEUE, queue_lock, args, kwargs):
+def worker(func_name, id, NODES, QUEUE, queue_lock, TMP_HYDRA, args, kwargs):
 	start = time.time()
 	ret = None
 	try:
@@ -118,7 +113,7 @@ def worker(func_name, id, NODES, QUEUE, queue_lock, args, kwargs):
 	return
 
 
-def main_loop(NODES, QUEUE, queue_lock, address="", port=24515):
+def main_loop(NODES, QUEUE, queue_lock, TMP_HYDRA, address="", port=24515):
 	global RUNNING
 	RUNNING = True
 	try:
@@ -170,7 +165,7 @@ def main_loop(NODES, QUEUE, queue_lock, address="", port=24515):
 					else:
 						hostname += "(1)"
 				hostnames.add(hostname)
-				NODES += [MANAGER.dict(
+				NODES += [dict(
 					hostname = hostname,
 					address = addr,
 					socket = sock_accept,
@@ -217,7 +212,7 @@ def main_loop(NODES, QUEUE, queue_lock, address="", port=24515):
 						QUEUE[id][2] = None
 						QUEUE[id][5] = NODES[i]['hostname']
 						if i == 0:
-							mp.Process(target=worker, args=[func_name, id, NODES, QUEUE, QUEUE_LOCK, args, kwargs]).start()
+							mp.Process(target=worker, args=[func_name, id, NODES, QUEUE, QUEUE_LOCK, TMP_HYDRA, args, kwargs]).start()
 						else:
 							packet = pickle.dumps({id:[func_name, args, kwargs, num_cpus]})
 							send_msg(NODES[i]['socket'], packet)
@@ -300,6 +295,7 @@ class Worker:
 		global NODES
 		global QUEUE
 		global CURR_ID
+		global JOB_STATUS
 
 		with QUEUE_LOCK:
 			CURR_ID.value += 1
@@ -316,7 +312,7 @@ class Worker:
 							NODES[i]['cpus'] -= self.num_cpus
 							QUEUE[id][5] = NODES[i]['hostname']
 							if i == 0:
-								mp.Process(target=worker, args=[self.func.__name__, id, NODES, QUEUE, QUEUE_LOCK, args, kwargs]).start()
+								mp.Process(target=worker, args=[self.func.__name__, id, NODES, QUEUE, QUEUE_LOCK, TMP_HYDRA, args, kwargs]).start()
 							else:
 								packet = pickle.dumps({id:[self.func.__name__, args, kwargs, self.num_cpus]})
 								send_msg(NODES[i]['socket'], packet)
@@ -344,19 +340,24 @@ def init(address="local", num_cpus=None, timeout=10, port=24515, mp_method="fork
 	global SLURM
 	global QUEUE_LOCK
 	global TMP_HYDRA
+	global JOB_STATUS
 
+
+	if RUNNING:
+		printlog("WARNING: HydraMPP Already running, skipping re-init. Shutdown first, and try again")
+		return True
+	RUNNING = True
 	if SLURM:
 		if SLURM[0] == "Host":
-			port, num_cpus, mp_method = SLURM[1:]
+			port, num_cpus, TMP_HYDRA, mp_method = SLURM[1:]
 			printlog("Host started through --hydraMPP options", TMP_HYDRA=TMP_HYDRA)
 			address = "host"
 		else:
-			address, port, num_cpus, TMP_HYDRA = SLURM
+			address, port, num_cpus, TMP_HYDRA, mp_method = SLURM
 			printlog("Client started through --hydraMPP options", TMP_HYDRA=TMP_HYDRA)
-	if RUNNING:
-		printlog("WARNING: HydraMPP Already running, skipping re-init. Shutdown first, and try again", TMP_HYDRA=TMP_HYDRA)
-		return True
-	RUNNING = True
+	else:
+		TMP_HYDRA = mk_tmphydra()
+
 
 	try:
 		mp.set_start_method(mp_method)
@@ -370,6 +371,7 @@ def init(address="local", num_cpus=None, timeout=10, port=24515, mp_method="fork
 	QUEUE_LOCK = mp.Lock()
 	NODES = MANAGER.list()
 	QUEUE = MANAGER.dict()
+	JOB_STATUS = MANAGER.dict()
 	CURR_ID = MANAGER.Value("i", 0)
 
 	if not num_cpus:
@@ -401,7 +403,7 @@ def init(address="local", num_cpus=None, timeout=10, port=24515, mp_method="fork
 		#Client mode
 		ret = client_init(address, port, num_cpus)
 		if ret:
-			sock,TMP_HYDRA = ret
+			sock,TMP_HYDRA = ret[0],Path(ret[1])
 			client_listen(sock)
 		else:
 			printlog("CLIENT: FAILED TO CONNECT", TMP_HYDRA=TMP_HYDRA)
@@ -412,7 +414,7 @@ def init(address="local", num_cpus=None, timeout=10, port=24515, mp_method="fork
 
 	atexit.register(shutdown, MANAGER, NODES, QUEUE)
 
-	P = mp.Process(target=main_loop, args=[NODES, QUEUE, QUEUE_LOCK], kwargs={"address":"", "port":port})
+	P = mp.Process(target=main_loop, args=[NODES, QUEUE, QUEUE_LOCK, TMP_HYDRA], kwargs={"address":"", "port":port})
 	P.start()
 	time.sleep(0.1)
 	return True
@@ -443,6 +445,8 @@ def nodes():
 	return NODES
 
 def register(func):
+	""" register function, a work in progress for simpler registration of worker threads
+	"""
 	WORKERS[func.__name__] = func
 	def caller(*args, **kwargs):
 		global MANAGER
@@ -467,7 +471,7 @@ def register(func):
 						NODES[i]['cpus'] -= num_cpus
 						QUEUE[id][5] = NODES[i]['hostname']
 						if i == 0:
-							mp.Process(target=worker, args=[func.__name__, id, NODES, QUEUE, QUEUE_LOCK, args, kwargs]).start()
+							mp.Process(target=worker, args=[func.__name__, id, NODES, QUEUE, QUEUE_LOCK, TMP_HYDRA, args, kwargs]).start()
 						else:
 							packet = pickle.dumps({id:[func.__name__, args, kwargs, num_cpus]})
 							send_msg(NODES[i]['socket'], packet)
@@ -498,7 +502,7 @@ def put(name:str, obj:tuple):
 		QUEUE[CURR_ID] = MANAGER.list([True, name, obj, 0, 0, NODES[0]['hostname']])
 	return CURR_ID
 
-def wait(queue:list=None, timeout=None, max=1):
+def wait(queue=None, timeout=None, max=1):
 	'''Waits for an item in the queue to be ready and returns a list of ready IDs and queued IDs.
 
 	Parameters:
@@ -558,7 +562,8 @@ def shutdown(MANAGER, NODES, QUEUE):
 		except: pass
 		try: p.close()
 		except: pass
-		os.kill(p.ident, signal.SIGTERM)
+		if p.ident:
+			os.kill(p.ident, signal.SIGTERM)
 	time.sleep(1)
 	return
 
@@ -568,6 +573,7 @@ def shutdown(MANAGER, NODES, QUEUE):
 def slurm():
 	global SLURM
 	global SLURM_CLIENTS
+	global TMP_HYDRA
 
 	import argparse
 	parser = argparse.ArgumentParser("""
@@ -593,6 +599,8 @@ def slurm():
 			args.hydraMPP_cpus = int(os.environ['SLURM_JOB_CPUS_PER_NODE'])
 
 	if args.hydraMPP_slurm:
+		TMP_HYDRA = mk_tmphydra()
+
 		printlog("hydraMPP_slurm:", socket.gethostname(), TMP_HYDRA=TMP_HYDRA)
 		cmd = ["scontrol", "show", "hostnames", args.hydraMPP_slurm]
 		node_list = subprocess.run(cmd, stdout=subprocess.PIPE, text=True).stdout.split()
@@ -602,7 +610,6 @@ def slurm():
 		head_ip = subprocess.run(cmd, stdout=subprocess.PIPE, text=True).stdout.strip()
 		printlog("HOST IP:", head_ip, TMP_HYDRA=TMP_HYDRA)
 
-		TMP_HYDRA.mkdir(parents=True, exist_ok=True)
 		# Start clients
 		for i in range(1, len(node_list)):
 			client_args = [
@@ -617,11 +624,11 @@ def slurm():
 									  )]
 
 		printlog(f"Setting node {node_list[0]} to host", TMP_HYDRA=TMP_HYDRA)
-		SLURM = "Host", args.hydraMPP_port, args.hydraMPP_cpus, args.hydraMPP_method
+		SLURM = "Host", args.hydraMPP_port, args.hydraMPP_cpus, TMP_HYDRA, args.hydraMPP_method
 	elif args.hydraMPP_client:
 		printlog("Starting client node:", socket.gethostname())
 		time.sleep(1)
-		SLURM = args.hydraMPP_client, args.hydraMPP_port, args.hydraMPP_cpus, args.hydraMPP_temp
+		SLURM = args.hydraMPP_client, args.hydraMPP_port, args.hydraMPP_cpus, args.hydraMPP_temp, args.hydraMPP_method
 		#init(address=args.hydraMPP_client)
 	return
 
@@ -629,7 +636,7 @@ if re.search(r'--hydraMPP-', ''.join(sys.argv)):
 	slurm()
 
 if __name__ == "__main__":
-	printlog("LOADING HYDRA", TMP_HYDRA=TMP_HYDRA)
+	printlog("LOADING HYDRA")
 	mp.freeze_support()
 	mp.set_start_method("spawn")
 	#global MANAGER

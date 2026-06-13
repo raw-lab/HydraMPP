@@ -1,4 +1,4 @@
 build
 *.egg-info/
-tmp-hydra
+tmp*
 

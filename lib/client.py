@@ -28,4 +28,4 @@ def client_init(address, port, num_cpus):
 		printlog("CLIENT ERROR:", e)
 		return False
 
-	return sock,None
+	return False
