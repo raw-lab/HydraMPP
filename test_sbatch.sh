@@ -39,17 +39,16 @@ export PYTHONUNBUFFERED=1
 
 CPUS=$SLURM_CPUS_PER_TASK
 
+MIN=1024
+MAX=49151
+
 echo "======================================================"
-echo "Running test script with HydraMPP"
+echo "Running $METHOD test with HydraMPP"
 echo "$(date)"
 echo "======================================================"
 
-min=1024
-max=49151
-port=$(( RANDOM % (max - min + 1) + min ))
-echo "PORT " $port
-
-command time test/hydra-test.py --hydraMPP-slurm-auto --hydraMPP-cpus $CPUS --hydraMPP-port $port --hydraMPP-method fork
+port=$(( RANDOM % (MAX - MIN + 1) + MIN ))
+command time test/hydra-test.py --hydraMPP-slurm-auto --hydraMPP-cpus $CPUS --hydraMPP-port $port --hydraMPP-method $METHOD
 
 
 echo ""
