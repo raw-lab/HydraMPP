@@ -113,6 +113,23 @@ def worker(func_name, id, NODES, QUEUE, queue_lock, TMP_HYDRA, args, kwargs):
 	return
 
 
+def queue_job(func_name, args, kwargs, num_cpus, NODES, QUEUE, queue_lock, TMP_HYDRA, id):
+	for i in range(0, len(NODES)):
+		with queue_lock:
+			node = NODES[i]
+			if node['cpus'] >= num_cpus:
+				node['cpus'] -= num_cpus
+				QUEUE[id][2] = None
+				QUEUE[id][5] = node['hostname']
+				NODES[i] = node
+				if i == 0:
+					mp.Process(target=worker, args=[func_name, id, NODES, QUEUE, QUEUE_LOCK, TMP_HYDRA, args, kwargs]).start()
+				else:
+					packet = pickle.dumps({id:[func_name, args, kwargs, num_cpus]})
+					send_msg(NODES[i]['socket'], packet)
+				return True
+	return False
+
 def main_loop(NODES, QUEUE, queue_lock, TMP_HYDRA, address="", port=24515):
 	global RUNNING
 	RUNNING = True
@@ -187,7 +204,9 @@ def main_loop(NODES, QUEUE, queue_lock, TMP_HYDRA, address="", port=24515):
 				if msg:
 					(id,(func_name,ret,duration)), = pickle.loads(msg).items()
 					with queue_lock:
-						NODES[i]['cpus'] += QUEUE[id][3]
+						node = NODES[i]
+						node['cpus'] += QUEUE[id][3]
+						NODES[i] = node
 						QUEUE[id][2], QUEUE[id][4] = [ret, duration]
 						QUEUE[id][0] = True
 			except Exception as e:
@@ -205,21 +224,8 @@ def main_loop(NODES, QUEUE, queue_lock, TMP_HYDRA, address="", port=24515):
 				func_name = QUEUE[id][1]
 				args,kwargs = QUEUE[id][2]
 				num_cpus = QUEUE[id][3]
-			for i in range(0, len(NODES)):
-				with queue_lock:
-					if NODES[i]['cpus'] >= num_cpus:
-						NODES[i]['cpus'] -= num_cpus
-						QUEUE[id][2] = None
-						QUEUE[id][5] = NODES[i]['hostname']
-						if i == 0:
-							mp.Process(target=worker, args=[func_name, id, NODES, QUEUE, QUEUE_LOCK, TMP_HYDRA, args, kwargs]).start()
-						else:
-							packet = pickle.dumps({id:[func_name, args, kwargs, num_cpus]})
-							send_msg(NODES[i]['socket'], packet)
-						break
-			else: #for i in nodes finished without break, continue to next id. 
+			if queue_job(func_name, args, kwargs, num_cpus, NODES, QUEUE, queue_lock, TMP_HYDRA, id):
 				continue
-			break
 		## Listen for status request
 		try:
 			if sock_status:
@@ -305,22 +311,8 @@ class Worker:
 				QUEUE[id] = MANAGER.list([False, self.func.__name__, (args,kwargs), self.num_cpus, 0, ""])
 			while True:
 				time.sleep(0.01)
-				for i in range(0, len(NODES)):
-					#cpus_ready = sum([])
-					with QUEUE_LOCK:
-						if NODES[i]['cpus'] >= self.num_cpus:
-							NODES[i]['cpus'] -= self.num_cpus
-							QUEUE[id][5] = NODES[i]['hostname']
-							if i == 0:
-								mp.Process(target=worker, args=[self.func.__name__, id, NODES, QUEUE, QUEUE_LOCK, TMP_HYDRA, args, kwargs]).start()
-							else:
-								packet = pickle.dumps({id:[self.func.__name__, args, kwargs, self.num_cpus]})
-								send_msg(NODES[i]['socket'], packet)
-							break
-				else:
-					# Finished loop without finding available node, retry
-					continue
-				break
+				if queue_job(self.func.__name__, args, kwargs, self.num_cpus, NODES, QUEUE, QUEUE_LOCK, TMP_HYDRA, id):
+					break
 		else:
 			with QUEUE_LOCK:
 				QUEUE[id] = MANAGER.list([False, self.func.__name__, (args,kwargs), self.num_cpus, 0, None])
@@ -349,15 +341,15 @@ def init(address="local", num_cpus=None, timeout=10, port=24515, mp_method="fork
 	RUNNING = True
 	if SLURM:
 		if SLURM[0] == "Host":
-			port, num_cpus, TMP_HYDRA, mp_method = SLURM[1:]
+			address, port, num_cpus, TMP_HYDRA, mp_method = SLURM
 			printlog("Host started through --hydraMPP options", TMP_HYDRA=TMP_HYDRA)
-			address = "host"
 		else:
 			address, port, num_cpus, TMP_HYDRA, mp_method = SLURM
 			printlog("Client started through --hydraMPP options", TMP_HYDRA=TMP_HYDRA)
 	else:
 		TMP_HYDRA = mk_tmphydra()
 
+	address = address.strip().lower()
 
 	try:
 		mp.set_start_method(mp_method)
@@ -376,7 +368,7 @@ def init(address="local", num_cpus=None, timeout=10, port=24515, mp_method="fork
 
 	if not num_cpus:
 		num_cpus = psutil.cpu_count()
-	NODES += [MANAGER.dict(
+	NODES += [dict(
 		hostname = socket.gethostname(),
 		num_cpus = num_cpus,
 		cpus = num_cpus,
@@ -387,18 +379,24 @@ def init(address="local", num_cpus=None, timeout=10, port=24515, mp_method="fork
 	# Network connection
 	printlog("Connecting to:", f"{address}:{port}", TMP_HYDRA=TMP_HYDRA)
 	if address == "local":
-		NODES[0]['address'] = "local"
-		NODES[0]['ObjectStoreSocketName'].mkdir(parents=True, exist_ok=True)
-		NODES[0]['socket'] = None
-		#NODES[0]['socket'] = Path("tmp-hydra", 'socket.txt').open('w')
+		with QUEUE_LOCK:
+			node = NODES[0]
+			node['address'] = "local"
+			node['ObjectStoreSocketName'].mkdir(parents=True, exist_ok=True)
+			node['socket'] = None
+			NODES[0] = node
+			#NODES[0]['socket'] = Path("tmp-hydra", 'socket.txt').open('w')
 	elif address == "host":
-		NODES[0]['address'] = "host"
-		NODES[0]['ObjectStoreSocketName'].mkdir(parents=True, exist_ok=True)
 		h_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 		h_socket.settimeout(0.5)
 		h_socket.bind(("", port))
 		h_socket.listen(5)
-		NODES[0]['socket'] = h_socket
+		with QUEUE_LOCK:
+			node = NODES[0]
+			node['address'] = "host"
+			node['ObjectStoreSocketName'].mkdir(parents=True, exist_ok=True)
+			node['socket'] = h_socket
+			NODES[0] = node
 	elif is_ip(address, port):
 		#Client mode
 		ret = client_init(address, port, num_cpus)
@@ -464,22 +462,8 @@ def register(func):
 			QUEUE[id] = MANAGER.list([False, func.__name__, (args, kwargs), num_cpus, 0, ""])
 		while True:
 			time.sleep(0.1)
-			for i in range(0, len(NODES)):
-				#cpus_ready = sum([])
-				with QUEUE_LOCK:
-					if NODES[i]['cpus'] >= num_cpus:
-						NODES[i]['cpus'] -= num_cpus
-						QUEUE[id][5] = NODES[i]['hostname']
-						if i == 0:
-							mp.Process(target=worker, args=[func.__name__, id, NODES, QUEUE, QUEUE_LOCK, TMP_HYDRA, args, kwargs]).start()
-						else:
-							packet = pickle.dumps({id:[func.__name__, args, kwargs, num_cpus]})
-							send_msg(NODES[i]['socket'], packet)
-						break
-			else:
-				# Finished loop without finding available node, retry
-				continue
-			break
+			if queue_job(func.__name__, args, kwargs, num_cpus, NODES, QUEUE, QUEUE_LOCK, TMP_HYDRA, id):
+				break
 		return id
 	return caller
 
@@ -639,9 +623,3 @@ if __name__ == "__main__":
 	printlog("LOADING HYDRA")
 	mp.freeze_support()
 	mp.set_start_method("spawn")
-	#global MANAGER
-	#global NODES
-	#global QUEUE
-	#MANAGER = mp.Manager()
-	#NODES = MANAGER.list()
-	#QUEUE = MANAGER.dict()
