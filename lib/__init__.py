@@ -91,7 +91,7 @@ WORKERS = dict()
 
 
 ## REMOTE PROCS ###
-def worker(func_name, id, NODES, QUEUE, queue_lock, TMP_HYDRA, args, kwargs):
+def worker(func_name, id, NODES, QUEUE, queue_lock, JOB_STATUS, TMP_HYDRA, args, kwargs):
 	start = time.time()
 	ret = None
 	try:
@@ -103,34 +103,49 @@ def worker(func_name, id, NODES, QUEUE, queue_lock, TMP_HYDRA, args, kwargs):
 		printerr(e, TMP_HYDRA)
 	finally:
 		with queue_lock:
-			NODES[0]['cpus'] += QUEUE[id][3]
-			#QUEUE[id] = [True, func.__name__, ret, QUEUE[id][3], time.time()-start, NODES[0]['hostname']]
-			QUEUE[id][2],QUEUE[id][4] = [ret, time.time()-start]
-			QUEUE[id][0] = True
+			node = NODES[0]
+			node['cpus'] += QUEUE[id][3]
+			NODES[0] = node
+			queue = QUEUE[id]
+			queue[0] = True
+			queue[2] = ret
+			queue[4] = time.time()-start
+			QUEUE[id] = queue
+		JOB_STATUS.pop(id, None)
 			#TODO: Save result to file for RAM conservation
 			#with Path(NODES[0]['ObjectStoreSocketName'], f"{id}_{func.__name__}").open('wb') as f:
 			#	pickle.dump(QUEUE[id], f)
 	return
 
 
-def queue_job(func_name, args, kwargs, num_cpus, NODES, QUEUE, queue_lock, TMP_HYDRA, id):
+def queue_job(func_name, args, kwargs, num_cpus, NODES, QUEUE, queue_lock, JOB_STATUS, TMP_HYDRA, id):
 	for i in range(0, len(NODES)):
 		with queue_lock:
 			node = NODES[i]
 			if node['cpus'] >= num_cpus:
 				node['cpus'] -= num_cpus
-				QUEUE[id][2] = None
-				QUEUE[id][5] = node['hostname']
 				NODES[i] = node
+				queue = QUEUE[id]
+				queue[2] = None
+				queue[5] = node['hostname']
+				QUEUE[id] = queue
 				if i == 0:
-					mp.Process(target=worker, args=[func_name, id, NODES, QUEUE, QUEUE_LOCK, TMP_HYDRA, args, kwargs]).start()
+					mp.Process(target=worker, args=[func_name, id, NODES, QUEUE, QUEUE_LOCK, JOB_STATUS, TMP_HYDRA, args, kwargs]).start()
 				else:
 					packet = pickle.dumps({id:[func_name, args, kwargs, num_cpus]})
 					send_msg(NODES[i]['socket'], packet)
+				JOB_STATUS[id] = {
+					"status":"running",
+					"func_name":func_name,
+					"args":args,
+					"kwargs":kwargs,
+					"num_cpus":num_cpus,
+					"node":i
+				}
 				return True
 	return False
 
-def main_loop(NODES, QUEUE, queue_lock, TMP_HYDRA, address="", port=24515):
+def main_loop(NODES, QUEUE, queue_lock, JOB_STATUS, TMP_HYDRA, address="", port=24515):
 	global RUNNING
 	RUNNING = True
 	try:
@@ -146,11 +161,12 @@ def main_loop(NODES, QUEUE, queue_lock, TMP_HYDRA, address="", port=24515):
 
 	re_add = re.compile(r'\((\d+)\)$')
 
-	printlog(f"HOST INFO: Started succesfully, accepting clients", TMP_HYDRA=TMP_HYDRA)
 	if NODES[0]['socket']:
+		printlog(f"HOST INFO: Started succesfully, accepting clients")
 		accepting = True
-		print("listener timeout:", NODES[0]['socket'].gettimeout())
+		#print("listener timeout:", NODES[0]['socket'].gettimeout())
 	else:
+		printlog(f"HOST INFO: Started succesfully, running locally")
 		accepting = False
 	hostnames = set()
 	hostnames.add(socket.gethostname())
@@ -189,6 +205,7 @@ def main_loop(NODES, QUEUE, queue_lock, TMP_HYDRA, address="", port=24515):
 					cpus = cpus,
 					num_cpus = cpus
 				)]
+				printlog("CLIENT CONNECTED:", hostname)
 			except (socket.timeout, BlockingIOError):
 				pass
 			except Exception as e:
@@ -198,6 +215,19 @@ def main_loop(NODES, QUEUE, queue_lock, TMP_HYDRA, address="", port=24515):
 
 		## Check for finished jobs from clients
 		for i in range(1, len(NODES)):
+			if not is_connected(NODES[i]['socket'], TMP_HYDRA=TMP_HYDRA):
+				printlog("Client disconnected:", i)
+				with queue_lock:
+					node = NODES[i]
+					node['socket'] = None
+					NODES[i] = node
+			if NODES[i]['socket'] is None:
+				# Node disconnected, requeue jobs
+				for id in JOB_STATUS.keys():
+					if JOB_STATUS[id]['node'] == i:
+						with queue_lock:
+							QUEUE[id] = [False, JOB_STATUS[id]['func_name'], (JOB_STATUS[id]['args'], JOB_STATUS[id]['kwargs']), JOB_STATUS[id]['num_cpus'], 0, None]
+				continue
 			try: msg = recv_msg(NODES[i]['socket'])
 			except: msg = None
 			try:
@@ -207,11 +237,16 @@ def main_loop(NODES, QUEUE, queue_lock, TMP_HYDRA, address="", port=24515):
 						node = NODES[i]
 						node['cpus'] += QUEUE[id][3]
 						NODES[i] = node
-						QUEUE[id][2], QUEUE[id][4] = [ret, duration]
-						QUEUE[id][0] = True
+						queue = QUEUE[id]
+						queue[2] = ret
+						queue[4] = duration
+						queue[0] = True
+						QUEUE[id] = queue
+					JOB_STATUS.pop(id, None)
 			except Exception as e:
 				printlog("ERROR: bad message from:", NODES[i]['hostname'], TMP_HYDRA=TMP_HYDRA)
 				print(e)
+		
 		## Queue pending jobs
 		for id in QUEUE.keys():
 			#skip jobs with hostname assigned
@@ -224,8 +259,11 @@ def main_loop(NODES, QUEUE, queue_lock, TMP_HYDRA, address="", port=24515):
 				func_name = QUEUE[id][1]
 				args,kwargs = QUEUE[id][2]
 				num_cpus = QUEUE[id][3]
-			if queue_job(func_name, args, kwargs, num_cpus, NODES, QUEUE, queue_lock, TMP_HYDRA, id):
+			if queue_job(func_name, args, kwargs, num_cpus, NODES, QUEUE, queue_lock, JOB_STATUS, TMP_HYDRA, id):
+				# If job was started successfully, try for next job
 				continue
+			break #preserve FIFO if job didn't get started and stays in queue
+		
 		## Listen for status request
 		try:
 			if sock_status:
@@ -308,14 +346,15 @@ class Worker:
 			id = CURR_ID.value
 		if self.blocking:
 			with QUEUE_LOCK:
-				QUEUE[id] = MANAGER.list([False, self.func.__name__, (args,kwargs), self.num_cpus, 0, ""])
+				QUEUE[id] = [False, self.func.__name__, (args,kwargs), self.num_cpus, 0, ""]
 			while True:
 				time.sleep(0.01)
-				if queue_job(self.func.__name__, args, kwargs, self.num_cpus, NODES, QUEUE, QUEUE_LOCK, TMP_HYDRA, id):
+				if queue_job(self.func.__name__, args, kwargs, self.num_cpus, NODES, QUEUE, QUEUE_LOCK, JOB_STATUS, TMP_HYDRA, id):
 					break
 		else:
 			with QUEUE_LOCK:
-				QUEUE[id] = MANAGER.list([False, self.func.__name__, (args,kwargs), self.num_cpus, 0, None])
+				# If not blocking, just add to the queue. No JOB_STATUS needed yet
+				QUEUE[id] = [False, self.func.__name__, (args,kwargs), self.num_cpus, 0, None]
 		self.reset()
 		return id
 
@@ -342,9 +381,11 @@ def init(address="local", num_cpus=None, timeout=10, port=24515, mp_method="fork
 	if SLURM:
 		if SLURM[0] == "Host":
 			address, port, num_cpus, TMP_HYDRA, mp_method = SLURM
+			printlog("Host started through --hydraMPP options")
 			printlog("Host started through --hydraMPP options", TMP_HYDRA=TMP_HYDRA)
 		else:
 			address, port, num_cpus, TMP_HYDRA, mp_method = SLURM
+			printlog("Client started through --hydraMPP options")
 			printlog("Client started through --hydraMPP options", TMP_HYDRA=TMP_HYDRA)
 	else:
 		TMP_HYDRA = mk_tmphydra()
@@ -353,10 +394,10 @@ def init(address="local", num_cpus=None, timeout=10, port=24515, mp_method="fork
 
 	try:
 		mp.set_start_method(mp_method)
-		print("SET, START METHOD:", mp_method)
+		printlog("Set start method:", mp_method)
 	except:
 		start_method = mp.get_start_method(allow_none=True)
-		print("FAILED, START METHOD:", start_method)
+		printlog("Failed to set start method, using:", start_method)
 
 
 	MANAGER = mp.Manager()
@@ -374,10 +415,10 @@ def init(address="local", num_cpus=None, timeout=10, port=24515, mp_method="fork
 		cpus = num_cpus,
 		temp = TMP_HYDRA,
 		ObjectStoreSocketName = Path(TMP_HYDRA, "objects"))]
-	printlog("Starting HydraMPP (Massive Parallel Processing)", f"v{__version__}", TMP_HYDRA=TMP_HYDRA)
+	printlog("Starting HydraMPP (Massive Parallel Processing)", f"v{__version__}")
 
 	# Network connection
-	printlog("Connecting to:", f"{address}:{port}", TMP_HYDRA=TMP_HYDRA)
+	printlog("Connecting to:", f"{address}:{port}")
 	if address == "local":
 		with QUEUE_LOCK:
 			node = NODES[0]
@@ -412,16 +453,14 @@ def init(address="local", num_cpus=None, timeout=10, port=24515, mp_method="fork
 
 	atexit.register(shutdown, MANAGER, NODES, QUEUE)
 
-	P = mp.Process(target=main_loop, args=[NODES, QUEUE, QUEUE_LOCK, TMP_HYDRA], kwargs={"address":"", "port":port})
+	P = mp.Process(target=main_loop, args=[NODES, QUEUE, QUEUE_LOCK, JOB_STATUS, TMP_HYDRA], kwargs={"address":"", "port":port})
 	P.start()
 	time.sleep(0.1)
 	return True
 
-def host_listen(sock:socket.socket, time):
-	return
 
 def client_listen(sock:socket.socket):
-	QUEUE = dict()
+	#QUEUE = dict()
 
 	# Listening Loop
 	while is_connected(sock, TMP_HYDRA=TMP_HYDRA):
@@ -434,7 +473,9 @@ def client_listen(sock:socket.socket):
 
 	sock.close()
 
+	printlog("INFO: Host disconnected")
 	printlog("INFO: Host disconnected", TMP_HYDRA=TMP_HYDRA)
+	printlog("INFO: Terminating program")
 	printlog("INFO: Terminating program", TMP_HYDRA=TMP_HYDRA)
 	return
 
@@ -459,10 +500,11 @@ def register(func):
 		with QUEUE_LOCK:
 			CURR_ID.value += 1
 			id = CURR_ID.value
-			QUEUE[id] = MANAGER.list([False, func.__name__, (args, kwargs), num_cpus, 0, ""])
+			QUEUE[id] = [False, func.__name__, (args, kwargs), num_cpus, 0, ""]
 		while True:
+			# Assuming blocking, wait until job is running and add to JOB_STATUS
 			time.sleep(0.1)
-			if queue_job(func.__name__, args, kwargs, num_cpus, NODES, QUEUE, QUEUE_LOCK, TMP_HYDRA, id):
+			if queue_job(func.__name__, args, kwargs, num_cpus, NODES, QUEUE, QUEUE_LOCK, JOB_STATUS, TMP_HYDRA, id):
 				break
 		return id
 	return caller
@@ -483,8 +525,8 @@ def put(name:str, obj:tuple):
 	with QUEUE_LOCK:
 		CURR_ID.value += 1
 		id = CURR_ID.value
-		QUEUE[CURR_ID] = MANAGER.list([True, name, obj, 0, 0, NODES[0]['hostname']])
-	return CURR_ID
+		QUEUE[id] = [True, name, obj, 0, 0, NODES[0]['hostname']]
+	return id
 
 def wait(queue=None, timeout=None, max=1):
 	'''Waits for an item in the queue to be ready and returns a list of ready IDs and queued IDs.
